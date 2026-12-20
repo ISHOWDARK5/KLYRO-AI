@@ -79,6 +79,7 @@ import {
   SeasonOverride,
   useSeasonalMode,
 } from '../../components/SeasonalTheme.tsx';
+import { navigateToAppRoute } from '../../utils/router.ts';
 
 interface ChatPageProps {
   navigate?: (path: string) => void;
@@ -471,7 +472,7 @@ export const ChatPage: React.FC<ChatPageProps> = ({ navigate: navigateProp, onOp
     if (navigateProp) {
       navigateProp(path);
     } else {
-      window.history.pushState({}, '', path);
+      navigateToAppRoute(path);
       window.dispatchEvent(new PopStateEvent('popstate'));
     }
   };

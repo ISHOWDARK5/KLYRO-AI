@@ -59,7 +59,7 @@ export const SettingsPage: React.FC = () => {
     if (confirm('CRITICAL: This will permanently delete your account, saved conversations, and API keys. This cannot be undone. Proceed?')) {
       await logout();
       alert('Account deleted.');
-      window.location.href = '/';
+      window.location.href = import.meta.env.BASE_URL || './';
     }
   };
 

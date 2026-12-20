@@ -7,6 +7,7 @@ import { AppSidebar } from './components/AppSidebar.tsx';
 import { KlyroLogo } from './components/KlyroLogo.tsx';
 import { UpgradeModal } from './components/UpgradeModal.tsx';
 import { SeasonalCanvasOverlay, useSeasonalMode } from './components/SeasonalTheme.tsx';
+import { navigateToAppRoute, resolveAppRoute } from './utils/router.ts';
 
 // Public Pages
 import { Home } from './pages/Home.tsx';
@@ -66,7 +67,10 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
               type="button"
               onClick={() => {
                 this.setState({ hasError: false, message: '' });
-                window.location.href = '/';
+                const target = navigateToAppRoute('/');
+                if (target && !window.location.hash) {
+                  window.location.href = import.meta.env.BASE_URL || './';
+                }
               }}
               className="px-5 py-2.5 rounded-xl bg-[#FDE68A] text-black font-semibold text-xs cursor-pointer"
             >
@@ -82,7 +86,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 
 function AppRouter() {
   const { user, loading } = useAuth();
-  const [currentPath, setCurrentPath] = useState<string>(window.location.pathname || '/');
+  const [currentPath, setCurrentPath] = useState<string>(() => resolveAppRoute(window.location));
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const { season } = useSeasonalMode();
 
@@ -90,20 +94,24 @@ function AppRouter() {
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeRequiredTier, setUpgradeRequiredTier] = useState<'pro' | 'ultra'>('pro');
 
-  // Pushstate navigation helper
+  // Subpath-safe navigation helper (History API on root domains, Hash routing on GitHub Pages)
   const navigate = (path: string) => {
-    window.history.pushState({}, '', path);
-    setCurrentPath(path);
+    const resolved = navigateToAppRoute(path);
+    setCurrentPath(resolved);
     setMobileSidebarOpen(false);
     window.scrollTo(0, 0);
   };
 
   useEffect(() => {
-    const onPopState = () => {
-      setCurrentPath(window.location.pathname || '/');
+    const syncRoute = () => {
+      setCurrentPath(resolveAppRoute(window.location));
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
   }, []);
 
   const openUpgradeModal = (tier: 'pro' | 'ultra' = 'pro') => {

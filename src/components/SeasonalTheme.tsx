@@ -32,32 +32,40 @@ export function getNewYearNumber(now: Date = new Date()): number {
 }
 
 export function getSeasonOverride(now: Date = new Date()): SeasonOverride {
-  const val = localStorage.getItem(STORAGE_KEY);
-  if (val === 'christmas' || val === 'newyear' || val === 'off') {
-    const savedCalendarSeason = localStorage.getItem(STORAGE_CALENDAR_KEY);
-    const currentCalendarSeason = getCalendarSeason(now);
-    // Automatically clear stale manual overrides when the calendar moves to a new phase
-    // (e.g. Dec 25 -> Dec 26 removes Christmas, Jan 7 -> Jan 8 returns to normal UI)
-    if (savedCalendarSeason && savedCalendarSeason !== currentCalendarSeason) {
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem(STORAGE_CALENDAR_KEY);
-      return 'auto';
+  try {
+    const val = localStorage.getItem(STORAGE_KEY);
+    if (val === 'christmas' || val === 'newyear' || val === 'off') {
+      const savedCalendarSeason = localStorage.getItem(STORAGE_CALENDAR_KEY);
+      const currentCalendarSeason = getCalendarSeason(now);
+      // Automatically clear stale manual overrides when the calendar moves to a new phase
+      // (e.g. Dec 25 -> Dec 26 removes Christmas, Jan 7 -> Jan 8 returns to normal UI)
+      if (savedCalendarSeason && savedCalendarSeason !== currentCalendarSeason) {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(STORAGE_CALENDAR_KEY);
+        return 'auto';
+      }
+      if (!savedCalendarSeason) {
+        localStorage.setItem(STORAGE_CALENDAR_KEY, currentCalendarSeason);
+      }
+      return val;
     }
-    if (!savedCalendarSeason) {
-      localStorage.setItem(STORAGE_CALENDAR_KEY, currentCalendarSeason);
-    }
-    return val;
+  } catch {
+    // ignore storage access errors
   }
   return 'auto';
 }
 
 export function setSeasonOverride(next: SeasonOverride, now: Date = new Date()): void {
-  if (next === 'auto') {
-    localStorage.removeItem(STORAGE_KEY);
-    localStorage.removeItem(STORAGE_CALENDAR_KEY);
-  } else {
-    localStorage.setItem(STORAGE_KEY, next);
-    localStorage.setItem(STORAGE_CALENDAR_KEY, getCalendarSeason(now));
+  try {
+    if (next === 'auto') {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(STORAGE_CALENDAR_KEY);
+    } else {
+      localStorage.setItem(STORAGE_KEY, next);
+      localStorage.setItem(STORAGE_CALENDAR_KEY, getCalendarSeason(now));
+    }
+  } catch {
+    // ignore storage access errors
   }
   window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: next }));
 }

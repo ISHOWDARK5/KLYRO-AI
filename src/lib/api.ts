@@ -85,15 +85,27 @@ export interface McpServerItem {
 
 export class ApiClient {
   private static getToken(): string | null {
-    return localStorage.getItem('klyro_token');
+    try {
+      return localStorage.getItem('klyro_token');
+    } catch {
+      return null;
+    }
   }
 
   public static setToken(token: string): void {
-    localStorage.setItem('klyro_token', token);
+    try {
+      localStorage.setItem('klyro_token', token);
+    } catch {
+      // ignore storage access errors
+    }
   }
 
   public static clearToken(): void {
-    localStorage.removeItem('klyro_token');
+    try {
+      localStorage.removeItem('klyro_token');
+    } catch {
+      // ignore storage access errors
+    }
   }
 
   private static async request<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
