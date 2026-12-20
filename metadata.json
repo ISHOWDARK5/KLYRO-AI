@@ -1,0 +1,8 @@
+{
+  "name": "Remix KLYRO AI Ecosystem",
+  "description": "A complete, fully functional AI SaaS platform featuring multi-model integrations, developer APIs, and a secure dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

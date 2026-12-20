@@ -1,0 +1,371 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'amalknath35@gmail.com'
+      );
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'planTier', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'planTier',
+          'subscriptionStatus',
+          'billingCycle',
+          'paymentProvider',
+          'amountCents',
+          'paymentMethodLast4',
+          'transactionId',
+          'currentPeriodStart',
+          'currentPeriodEnd',
+          'preferredModelId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.planTier in ['free', 'pro', 'ultra']
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && (!('subscriptionStatus' in data) || data.subscriptionStatus in ['active', 'canceled', 'past_due', 'expired'])
+        && (!('billingCycle' in data) || data.billingCycle in ['monthly', 'yearly'])
+        && (!('paymentProvider' in data) || data.paymentProvider in ['free_tier', 'admin_free', 'google_pay', 'card_checkout'])
+        && (!('amountCents' in data) || (data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 1000000))
+        && (!('paymentMethodLast4' in data) || (data.paymentMethodLast4 is string && data.paymentMethodLast4.size() <= 64))
+        && (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 128 && data.transactionId.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('currentPeriodStart' in data) || (data.currentPeriodStart is string && data.currentPeriodStart.size() <= 64))
+        && (!('currentPeriodEnd' in data) || (data.currentPeriodEnd is string && data.currentPeriodEnd.size() <= 64))
+        && (!('preferredModelId' in data) || (data.preferredModelId is string && data.preferredModelId.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscriptionRecord(data, subId, userId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'email',
+          'planTier',
+          'billingCycle',
+          'status',
+          'paymentProvider',
+          'amountCents',
+          'currency',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'email',
+          'planTier',
+          'billingCycle',
+          'status',
+          'paymentProvider',
+          'amountCents',
+          'currency',
+          'paymentMethodLast4',
+          'currentPeriodStart',
+          'currentPeriodEnd',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == subId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.planTier in ['free', 'pro', 'ultra']
+        && data.billingCycle in ['monthly', 'yearly']
+        && data.status in ['active', 'canceled', 'expired']
+        && data.paymentProvider in ['free_tier', 'admin_free', 'google_pay', 'card_checkout']
+        && data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 1000000
+        && data.currency is string && data.currency.size() >= 3 && data.currency.size() <= 8
+        && (!('paymentMethodLast4' in data) || (data.paymentMethodLast4 is string && data.paymentMethodLast4.size() <= 64))
+        && (!('currentPeriodStart' in data) || (data.currentPeriodStart is string && data.currentPeriodStart.size() <= 64))
+        && (!('currentPeriodEnd' in data) || (data.currentPeriodEnd is string && data.currentPeriodEnd.size() <= 64))
+        && data.createdAt is timestamp;
+    }
+
+    function hasMatchingPaidReceiptAfter(userId, data) {
+      return ('transactionId' in data)
+        && isValidId(data.transactionId)
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/subscriptions/$(data.transactionId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/subscriptions/$(data.transactionId)).data.planTier == data.planTier
+        && getAfter(/databases/$(database)/documents/users/$(userId)/subscriptions/$(data.transactionId)).data.status == 'active'
+        && getAfter(/databases/$(database)/documents/users/$(userId)/subscriptions/$(data.transactionId)).data.amountCents > 0
+        && getAfter(/databases/$(database)/documents/users/$(userId)/subscriptions/$(data.transactionId)).data.paymentProvider in ['google_pay', 'card_checkout'];
+    }
+
+    function isValidConversation(data, convId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'modelId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'modelId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == convId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, msgId) {
+      return data.keys().hasAll(['id', 'ownerId', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'role', 'content', 'modelUsed', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == msgId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.role in ['user', 'assistant', 'system']
+        && data.content is string && data.content.size() <= 40000
+        && (!('modelUsed' in data) || (data.modelUsed is string && data.modelUsed.size() <= 64))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidIntegration(data, integrationId) {
+      return data.keys().hasAll(['id', 'ownerId', 'kind', 'name', 'enabled', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'kind', 'name', 'enabled', 'url', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == integrationId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.kind in ['plugin', 'mcp']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.enabled is bool
+        && (!('url' in data) || (data.url is string && data.url.size() <= 400))
+        && data.updatedAt is timestamp;
+    }
+
+    // Bootstrapped connection health check document (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Admin registry (read-only for self-check)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, write: if false;
+    }
+
+    // User Profiles & Active Gmail-Linked Subscription (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
+
+      allow create: if isEmailVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (incoming().planTier == 'free' && (!('paymentProvider' in incoming()) || incoming().paymentProvider == 'free_tier'))
+        );
+
+      allow update: if isEmailVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'preferredModelId', 'updatedAt'])
+          ) ||
+          (
+            isOwner(userId) &&
+            incoming().planTier == 'free' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'preferredModelId',
+              'planTier',
+              'subscriptionStatus',
+              'billingCycle',
+              'paymentProvider',
+              'amountCents',
+              'paymentMethodLast4',
+              'transactionId',
+              'currentPeriodStart',
+              'currentPeriodEnd',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            incoming().planTier in ['pro', 'ultra'] &&
+            incoming().paymentProvider in ['google_pay', 'card_checkout'] &&
+            incoming().amountCents > 0 &&
+            hasMatchingPaidReceiptAfter(userId, incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'photoURL',
+              'preferredModelId',
+              'planTier',
+              'subscriptionStatus',
+              'billingCycle',
+              'paymentProvider',
+              'amountCents',
+              'paymentMethodLast4',
+              'transactionId',
+              'currentPeriodStart',
+              'currentPeriodEnd',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin();
+
+      // Immutable Subscription Purchase / Admin-Grant History linked to Gmail
+      match /subscriptions/{subId} {
+        allow get: if isValidId(userId) && isValidId(subId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && existing().ownerId == userId;
+
+        allow create: if isEmailVerified()
+          && isValidId(userId)
+          && isValidId(subId)
+          && isValidSubscriptionRecord(incoming(), subId, userId)
+          && incoming().createdAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              incoming().ownerId == request.auth.uid &&
+              (
+                (incoming().planTier == 'free' && incoming().paymentProvider == 'free_tier' && incoming().amountCents == 0) ||
+                (incoming().planTier in ['pro', 'ultra'] && incoming().paymentProvider in ['google_pay', 'card_checkout'] && incoming().amountCents > 0)
+              )
+            )
+          );
+
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+
+      // User Plugins & MCP Connections
+      match /integrations/{integrationId} {
+        allow get: if isValidId(userId) && isValidId(integrationId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin()) && existing().ownerId == userId;
+
+        allow create: if isEmailVerified()
+          && isValidId(userId)
+          && isValidId(integrationId)
+          && isOwner(userId)
+          && isValidIntegration(incoming(), integrationId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isEmailVerified()
+          && isValidId(userId)
+          && isValidId(integrationId)
+          && isOwner(userId)
+          && isValidIntegration(incoming(), integrationId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'enabled', 'url', 'updatedAt']);
+
+        allow delete: if isEmailVerified() && isValidId(userId) && isValidId(integrationId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Conversations
+    match /conversations/{convId} {
+      allow get: if isValidId(convId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isEmailVerified()
+        && isValidId(convId)
+        && isValidConversation(incoming(), convId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isEmailVerified()
+        && isValidId(convId)
+        && isValidConversation(incoming(), convId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'modelId', 'updatedAt']))
+        );
+
+      allow delete: if isEmailVerified() && isValidId(convId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Messages Subcollection (Master Gate checks parent conversation owner)
+      match /messages/{messageId} {
+        allow get: if isValidId(convId)
+          && isValidId(messageId)
+          && isSignedIn()
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && (get(/databases/$(database)/documents/conversations/$(convId)).data.ownerId == request.auth.uid || isAdmin());
+
+        allow list: if isValidId(convId)
+          && isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && get(/databases/$(database)/documents/conversations/$(convId)).data.ownerId == request.auth.uid;
+
+        allow create: if isEmailVerified()
+          && isValidId(convId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), messageId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && get(/databases/$(database)/documents/conversations/$(convId)).data.ownerId == request.auth.uid;
+
+        allow update: if false;
+        allow delete: if isEmailVerified()
+          && isValidId(convId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && (get(/databases/$(database)/documents/conversations/$(convId)).data.ownerId == request.auth.uid || isAdmin());
+      }
+    }
+  }
+}
